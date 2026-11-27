@@ -8,7 +8,7 @@ on:
 
 jobs:
   build:
-    name: Build
+    name: Build K2P
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [K2P, K2P-USB]
+        target: [K2P]
         toolchain: [mipsel-linux-musl]
 
     steps:
@@ -57,8 +57,3 @@ jobs:
           artifacts: trunk/images/*.trx
           allowUpdates: true
           omitBodyDuringUpdate: true
-
-      - uses: Mattraks/delete-workflow-runs@main
-        with:
-          retain_days: 0
-          keep_minimum_runs: 1
