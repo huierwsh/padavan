@@ -5,7 +5,7 @@ on:
 
 jobs:
   build:
-    name: Build K2P
+    name: Build ${{ matrix.target }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [K2P]
+        target: [K2P, RT-N56UB1-M1]
         toolchain: [mipsel-linux-musl]
 
     steps:
@@ -37,6 +37,17 @@ jobs:
             bison flex gperf help2man libtool-bin texinfo python3-docutils autopoint gettext ccache \
             autoconf automake liblzma-dev libltdl-dev liblzo2-dev
           echo "BUILD_DATE=$(TZ='Asia/Shanghai' date +%Y%m%d)" >> $GITHUB_ENV
+
+      # RT-N56UB1-M1 shares MI-R3G kernel config (MT7621 + MT7603E + MT7612E),
+      # only the builtin DTB name differs.
+      - name: Prepare kernel config for ${{ matrix.target }}
+        run: |
+          set -e
+          D=trunk/configs/boards/${{ matrix.target }}
+          if [ ! -f "$D/kernel-4.4.x.config" ]; then
+            cp trunk/configs/boards/MI-R3G/kernel-4.4.x.config "$D/kernel-4.4.x.config"
+            sed -i 's|^CONFIG_RALINK_BUILTIN_DTB_NAME=.*|CONFIG_RALINK_BUILTIN_DTB_NAME="rt-n56ub1"|' "$D/kernel-4.4.x.config"
+          fi
 
       - name: Build Firmware
         run: |
