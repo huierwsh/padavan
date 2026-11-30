@@ -2,6 +2,15 @@ name: Build Firmware
 
 on:
   workflow_dispatch:
+    inputs:
+      target:
+        description: 'Which firmware to build'
+        type: choice
+        default: all
+        options:
+          - all
+          - K2P
+          - RT-N56UB1-M1
 
 jobs:
   build:
@@ -13,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [K2P, RT-N56UB1-M1]
+        target: ${{ fromJSON( (inputs.target == '' || inputs.target == 'all') && '["K2P","RT-N56UB1-M1"]' || format('["{0}"]', inputs.target) ) }}
         toolchain: [mipsel-linux-musl]
 
     steps:
@@ -61,6 +70,16 @@ jobs:
       - name: Build Firmware
         run: |
           make ${{ matrix.target }} TOOLCHAIN=${{ matrix.toolchain }}
+
+      # Print any autotools config.log tail when a build step fails,
+      # so the reason is visible without downloading the whole log.
+      - name: Dump configure logs on failure
+        if: failure()
+        run: |
+          for f in $(find trunk/libs trunk/user -name config.log -newermt '-30 minutes' 2>/dev/null); do
+            echo "=============== $f ==============="
+            tail -n 60 "$f"
+          done
 
       - uses: actions/upload-artifact@main
         with:
