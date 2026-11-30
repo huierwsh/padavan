@@ -38,16 +38,25 @@ jobs:
             autoconf automake liblzma-dev libltdl-dev liblzo2-dev
           echo "BUILD_DATE=$(TZ='Asia/Shanghai' date +%Y%m%d)" >> $GITHUB_ENV
 
-      # RT-N56UB1-M1 shares MI-R3G kernel config (MT7621 + MT7603E + MT7612E),
-      # only the builtin DTB name differs.
+      # RT-N56UB1-M1 (小睿 M1): MT7621 + MT7603E(2.4G) + MT7612E(5G), 2x LAN + 1x WAN, 512M.
+      # Base it on MI-R3G kernel config, then fix the board-specific bits:
+      #   - builtin DTB name -> rt-n56ub1
+      #   - switch port map -> WAN=P4, LAN=P3/P2/P1/P0 (vendor 3.4 value)
       - name: Prepare kernel config for ${{ matrix.target }}
         run: |
           set -e
           D=trunk/configs/boards/${{ matrix.target }}
-          if [ ! -f "$D/kernel-4.4.x.config" ]; then
-            cp trunk/configs/boards/MI-R3G/kernel-4.4.x.config "$D/kernel-4.4.x.config"
-            sed -i 's|^CONFIG_RALINK_BUILTIN_DTB_NAME=.*|CONFIG_RALINK_BUILTIN_DTB_NAME="rt-n56ub1"|' "$D/kernel-4.4.x.config"
-          fi
+          [ -f "$D/kernel-4.4.x.config" ] && exit 0
+          cp trunk/configs/boards/MI-R3G/kernel-4.4.x.config "$D/kernel-4.4.x.config"
+          sed -i \
+            -e 's|^CONFIG_RALINK_BUILTIN_DTB_NAME=.*|CONFIG_RALINK_BUILTIN_DTB_NAME="rt-n56ub1"|' \
+            -e 's|^CONFIG_RAETH_ESW_PORT_WAN=.*|CONFIG_RAETH_ESW_PORT_WAN=4|' \
+            -e 's|^CONFIG_RAETH_ESW_PORT_LAN1=.*|CONFIG_RAETH_ESW_PORT_LAN1=3|' \
+            -e 's|^CONFIG_RAETH_ESW_PORT_LAN2=.*|CONFIG_RAETH_ESW_PORT_LAN2=2|' \
+            -e 's|^CONFIG_RAETH_ESW_PORT_LAN3=.*|CONFIG_RAETH_ESW_PORT_LAN3=1|' \
+            -e 's|^CONFIG_RAETH_ESW_PORT_LAN4=.*|CONFIG_RAETH_ESW_PORT_LAN4=0|' \
+            "$D/kernel-4.4.x.config"
+          grep -n 'RALINK_BUILTIN_DTB_NAME\|RAETH_ESW_PORT' "$D/kernel-4.4.x.config"
 
       - name: Build Firmware
         run: |
