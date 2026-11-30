@@ -70,23 +70,22 @@
 
 		partition@0 {
 			label = "Bootloader";
-			reg = <0x000000 0x030000>; /* 192K */
-			read-only;
+			reg = <0x00000 0x30000>; /* 192K */
 		};
 
 		partition@30000 {
 			label = "Config";
-			reg = <0x030000 0x010000>; /* 64K */
+			reg = <0x30000 0x10000>; /* 64K */
 		};
 
 		partition@40000 {
 			label = "Factory";
-			reg = <0x040000 0x010000>; /* 64K */
+			reg = <0x40000 0x10000>; /* 64K */
 		};
 
 		partition@50000 {
 			label = "firmware";
-			reg = <0x050000 0x1000000>; /* 16M, == vendor Firmware_Stub */
+			reg = <0x50000 0x1000000>; /* 16M == vendor Firmware_Stub */
 		};
 
 		partition@1050000 {
