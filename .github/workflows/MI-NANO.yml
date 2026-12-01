@@ -1,0 +1,113 @@
+name: Build MI-NANO (Xiaomi Youth)
+
+# 适用仓库：iamaluckyguy/rt-n56u-chongshengB 或 hanwckf/rt-n56u（都是 Padavan 3.4 树）
+# 目标机型：
+#   MI-NANO = 小米路由器青春版 (MT7628 / 16M flash / 64M RAM / 单频 2.4G 300M)
+#   MI-MINI = 小米路由器 Mini  (MT7620A / 16M / 128M)
+#
+# 【必须 ubuntu-20.04】原仓库用的是 ubuntu-18.04，GitHub 已在 2023 年退役，
+# 原 workflow 现在根本不会跑起来；换成 latest 又会因老工具链/python2 直接失败。
+#
+# 插件策略：全关（纯净固件），只保留模板默认的 ttyd / IPv6 / SFE。
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Select model'
+        type: choice
+        default: MI-NANO
+        options:
+          - MI-NANO
+          - MI-MINI
+          - both
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ubuntu-20.04
+    permissions:
+      contents: write
+
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON( (inputs.target == 'both') && '["MI-NANO","MI-MINI"]' || format('["{0}"]', inputs.target) ) }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo apt-get update
+          sudo apt-get -y install unzip libtool-bin curl cmake gperf gawk flex bison xxd \
+            cpio git python-docutils gettext automake autopoint texinfo build-essential \
+            help2man pkg-config zlib1g-dev libncurses5-dev libltdl-dev fakeroot
+          echo "BUILD_DATE=$(TZ='Asia/Shanghai' date +%Y%m%d)" >> $GITHUB_ENV
+
+      - name: Download toolchain
+        run: |
+          cd toolchain-mipsel
+          sh dl_toolchain.sh
+          ls
+
+      - name: Build ${{ matrix.target }}
+        run: |
+          set -e
+          cwd=$(pwd)
+          TOOLCHAIN_DIR=$(echo "$cwd/toolchain-mipsel" | sed 's|/|\\/|g')
+          cd trunk
+          m="${{ matrix.target }}"
+          test -f "configs/templates/$m.config" || { echo "模板缺失: $m"; exit 1; }
+          cp -f "configs/templates/$m.config" .config
+
+          # 1) 剔除模板里的插件开关，避免重复键
+          sed -i '/^CONFIG_FIRMWARE_INCLUDE_\(MENTOHUST\|SOFTETHERVPN_[A-Z]*\|SCUTCLIENT\|SHADOWSOCKS\|SSSERVER\|DNSFORWARDER\|ADBYBY\|FRPC\|FRPS\|TUNSAFE\|ALIDDNS\|SMARTDNSBIN\|SMARTDNS\|SRELAY\|TROJAN\|KOOLPROXY\|CADDYBIN\|CADDY\|KUMASOCKS\|ADGUARDHOME\|IPT2SOCKS\|MICROSOCKS\|WYYBIN\|WYY\|V2RAY\|XRAY\|CHINADNS\|SS\|VLMCSD\)=/d' .config
+
+          # 2) 全部关掉（纯净 AP）
+          PLUGINS="MENTOHUST SOFTETHERVPN_SERVER SOFTETHERVPN_CLIENT SOFTETHERVPN_CMD \
+          SCUTCLIENT SHADOWSOCKS SSSERVER DNSFORWARDER ADBYBY FRPC FRPS TUNSAFE ALIDDNS \
+          SMARTDNS SMARTDNSBIN SRELAY TROJAN KOOLPROXY CADDY CADDYBIN KUMASOCKS \
+          ADGUARDHOME IPT2SOCKS MICROSOCKS WYY WYYBIN V2RAY VLMCSD"
+          for k in $PLUGINS; do
+            echo "CONFIG_FIRMWARE_INCLUDE_${k}=n" >> .config
+          done
+
+          # 3) 保留/打开：ttyd（网页终端）
+          sed -i '/^CONFIG_FIRMWARE_INCLUDE_TTYD=/d' .config
+          echo "CONFIG_FIRMWARE_INCLUDE_TTYD=y" >> .config
+
+          sed -i "s|^CONFIG_TOOLCHAIN_DIR=.*$|CONFIG_TOOLCHAIN_DIR=$TOOLCHAIN_DIR|" .config
+
+          # 4) 清树 + 编译（两种仓库脚本名不同，这里自动适配）
+          sudo ./clear_tree_simple >/dev/null 2>&1 || true
+          if [ -x ./build_firmware_modify ]; then
+            sudo ./build_firmware_modify "$m" 0
+          else
+            sudo fakeroot ./build_firmware_ci "$m"
+          fi
+
+          ls -l images/
+          cp -f images/*.trx "../$m-$BUILD_DATE.trx"
+
+      - name: Dump logs on failure
+        if: failure()
+        run: |
+          for f in $(find . -name 'build*.log' -o -name '*.err' 2>/dev/null | head -5); do
+            echo "=========== $f ==========="; tail -n 60 "$f"
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}-${{ env.BUILD_DATE }}
+          path: ./*.trx
+
+      - uses: ncipollo/release-action@v1
+        with:
+          commit: ${{ github.sha }}
+          tag: mi-${{ env.BUILD_DATE }}
+          artifacts: ./*.trx
+          allowUpdates: true
+          omitBodyDuringUpdate: true
