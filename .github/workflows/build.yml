@@ -47,7 +47,7 @@ jobs:
             autoconf automake liblzma-dev libltdl-dev liblzo2-dev
           echo "BUILD_DATE=$(TZ='Asia/Shanghai' date +%Y%m%d)" >> $GITHUB_ENV
 
-      # RT-N56UB1-M1 (小睿 M1): MT7621 + MT7603E(2.4G) + MT7612E(5G), 2x LAN + 1x WAN, 512M, SPI NOR.
+      # RT-N56UB1-M1 (小睿 M1): MT7621 + MT7603E(2.4G) + MT7612E(5G), 2x LAN + 1x WAN, 512M, 32M SPI NOR.
       # Base it on MI-R3G kernel config, then fix the board-specific bits:
       #   - builtin DTB name -> rt-n56ub1
       #   - switch port map -> WAN=P4, LAN=P3/P2/P1/P0 (vendor 3.4 value)
@@ -70,6 +70,34 @@ jobs:
               "$D/kernel-4.4.x.config"
           fi
           grep -n 'RALINK_BUILTIN_DTB_NAME\|RAETH_ESW_PORT\|MTD_UBI' "$D/kernel-4.4.x.config"
+
+      # MI-R3G 是 128MB NAND 板，它的 kernel config 把 SPI 子系统整个关掉了：
+      #   # CONFIG_SPI is not set
+      #   # CONFIG_MTD_SPI_NOR is not set
+      # 而 RT-N56UB1-M1 是 32MB SPI NOR。SPI NOR 不打开 = 内核认不到 flash
+      # = 找不到 rootfs = 起不来就被看门狗复位，表现为无限重启（3.4 固件能正常启动就是证据）。
+      # 另外 SPI_MASTER / SPI_MT7621 / MTD_M25P80 在该配置里根本不存在，只能追加。
+      - name: Enable SPI NOR for RT-N56UB1-M1
+        if: matrix.target == 'RT-N56UB1-M1'
+        run: |
+          set -e
+          f=trunk/configs/boards/${{ matrix.target }}/kernel-4.4.x.config
+          sed -i \
+            -e 's|^# CONFIG_SPI is not set$|CONFIG_SPI=y|' \
+            -e 's|^# CONFIG_MTD_SPI_NOR is not set$|CONFIG_MTD_SPI_NOR=y|' \
+            "$f"
+          for kv in CONFIG_SPI_MASTER=y CONFIG_SPI_MT7621=y CONFIG_MTD_M25P80=y; do
+            k=${kv%%=*}
+            grep -q "^${k}=" "$f" || echo "$kv" >> "$f"
+          done
+          echo "==== 生效后的 SPI/NOR 配置 ===="
+          grep -nE '^CONFIG_(SPI|SPI_MASTER|SPI_MT7621|MTD_SPI_NOR|MTD_M25P80)=|^# CONFIG_(SPI|MTD_SPI_NOR) is not set' "$f"
+          echo "==== 断言 ===="
+          grep -q '^CONFIG_SPI=y' "$f"
+          grep -q '^CONFIG_SPI_MT7621=y' "$f"
+          grep -q '^CONFIG_MTD_SPI_NOR=y' "$f"
+          grep -q '^CONFIG_MTD_M25P80=y' "$f"
+          echo "SPI NOR 栈已打开"
 
       - name: Build Firmware
         run: |
