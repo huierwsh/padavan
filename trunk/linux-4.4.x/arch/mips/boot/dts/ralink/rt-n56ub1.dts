@@ -35,6 +35,16 @@
 			label = "usb";
 			gpios = <&gpio0 13 GPIO_ACTIVE_LOW>;
 		};
+
+		sw2g {
+			label = "sw2g";
+			gpios = <&gpio0 14 GPIO_ACTIVE_LOW>;
+		};
+
+		sw5g {
+			label = "sw5g";
+			gpios = <&gpio0 15 GPIO_ACTIVE_LOW>;
+		};
 	};
 
 	gpio-keys-polled {
