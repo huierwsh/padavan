@@ -47,18 +47,21 @@ jobs:
             autoconf automake liblzma-dev libltdl-dev liblzo2-dev
           echo "BUILD_DATE=$(TZ='Asia/Shanghai' date +%Y%m%d)" >> $GITHUB_ENV
 
-      # RT-N56UB1-M1 (小睿 M1): MT7621 + MT7603E(2.4G) + MT7612E(5G), 2x LAN + 1x WAN, 512M, 32M SPI NOR.
-      # Base it on MI-R3G kernel config, then fix the board-specific bits:
-      #   - builtin DTB name -> rt-n56ub1
-      #   - switch port map -> WAN=P4, LAN=P3/P2/P1/P0 (vendor 3.4 value)
-      #   - MTD_UBI off: MI-R3G is NAND-oriented and UBI pulls in liblzo, which we do not need
-      #     on a SPI NOR board (and whose old CMakeLists breaks under CMake 4).
-      - name: Prepare kernel config for ${{ matrix.target }}
+      # RT-N56UB1-M1 (小睿 M1): MT7621 + MT7603E(2.4G) + MT7612E(5G), 2x LAN + 1x WAN, 512M, 32MB SPI NOR.
+      # 基座是 MI-R3G 的 kernel config（无线那块正好一样），只改板级差异：
+      #   - builtin DTB 名 -> rt-n56ub1
+      #   - 交换机端口 -> WAN=P4, LAN=P3/P2/P1/P0
+      #   - NAND / UBI / SPI-NOR：MI-R3G 是 128MB NAND 板，SPI 子系统整体关闭、NAND 打开；
+      #     M1 是 32MB SPI NOR，必须反过来（SPI 关掉 = 内核认不到 flash = 没有 rootfs
+      #     = 被 MT7621 看门狗反复复位，表现就是无限重启）。
+      - name: Kernel config for RT-N56UB1-M1
+        if: matrix.target == 'RT-N56UB1-M1'
         run: |
           set -e
-          D=trunk/configs/boards/${{ matrix.target }}
-          if [ ! -f "$D/kernel-4.4.x.config" ]; then
-            cp trunk/configs/boards/MI-R3G/kernel-4.4.x.config "$D/kernel-4.4.x.config"
+          D=trunk/configs/boards/RT-N56UB1-M1
+          f=$D/kernel-4.4.x.config
+          if [ ! -f "$f" ]; then
+            cp trunk/configs/boards/MI-R3G/kernel-4.4.x.config "$f"
             sed -i \
               -e 's|^CONFIG_RALINK_BUILTIN_DTB_NAME=.*|CONFIG_RALINK_BUILTIN_DTB_NAME="rt-n56ub1"|' \
               -e 's|^CONFIG_RAETH_ESW_PORT_WAN=.*|CONFIG_RAETH_ESW_PORT_WAN=4|' \
@@ -67,21 +70,12 @@ jobs:
               -e 's|^CONFIG_RAETH_ESW_PORT_LAN3=.*|CONFIG_RAETH_ESW_PORT_LAN3=1|' \
               -e 's|^CONFIG_RAETH_ESW_PORT_LAN4=.*|CONFIG_RAETH_ESW_PORT_LAN4=0|' \
               -e 's|^CONFIG_MTD_UBI=y$|# CONFIG_MTD_UBI is not set|' \
-              "$D/kernel-4.4.x.config"
+              -e 's|^CONFIG_MTD_NAND=y$|# CONFIG_MTD_NAND is not set|' \
+              -e 's|^CONFIG_MTD_NAND_MTK=y$|# CONFIG_MTD_NAND_MTK is not set|' \
+              "$f"
           fi
-          grep -n 'RALINK_BUILTIN_DTB_NAME\|RAETH_ESW_PORT\|MTD_UBI' "$D/kernel-4.4.x.config"
 
-      # MI-R3G 是 128MB NAND 板，它的 kernel config 把 SPI 子系统整个关掉了：
-      #   # CONFIG_SPI is not set
-      #   # CONFIG_MTD_SPI_NOR is not set
-      # 而 RT-N56UB1-M1 是 32MB SPI NOR。SPI NOR 不打开 = 内核认不到 flash
-      # = 找不到 rootfs = 起不来就被看门狗复位，表现为无限重启（3.4 固件能正常启动就是证据）。
-      # 另外 SPI_MASTER / SPI_MT7621 / MTD_M25P80 在该配置里根本不存在，只能追加。
-      - name: Enable SPI NOR for RT-N56UB1-M1
-        if: matrix.target == 'RT-N56UB1-M1'
-        run: |
-          set -e
-          f=trunk/configs/boards/${{ matrix.target }}/kernel-4.4.x.config
+          # 打开 SPI NOR 栈（SPI_MASTER / SPI_MT7621 / MTD_M25P80 在原配置里完全不存在，只能追加）
           sed -i \
             -e 's|^# CONFIG_SPI is not set$|CONFIG_SPI=y|' \
             -e 's|^# CONFIG_MTD_SPI_NOR is not set$|CONFIG_MTD_SPI_NOR=y|' \
@@ -90,14 +84,20 @@ jobs:
             k=${kv%%=*}
             grep -q "^${k}=" "$f" || echo "$kv" >> "$f"
           done
-          echo "==== 生效后的 SPI/NOR 配置 ===="
-          grep -nE '^CONFIG_(SPI|SPI_MASTER|SPI_MT7621|MTD_SPI_NOR|MTD_M25P80)=|^# CONFIG_(SPI|MTD_SPI_NOR) is not set' "$f"
+
+          echo "==== 生效后的关键项 ===="
+          grep -nE '^CONFIG_RALINK_BUILTIN_DTB_NAME|^CONFIG_RAETH_ESW_PORT|^CONFIG_(SPI|SPI_MASTER|SPI_MT7621|MTD_SPI_NOR|MTD_M25P80)=|^# CONFIG_(SPI|MTD_SPI_NOR|MTD_NAND|MTD_NAND_MTK|MTD_UBI) is not set' "$f"
+
           echo "==== 断言 ===="
           grep -q '^CONFIG_SPI=y' "$f"
+          grep -q '^CONFIG_SPI_MASTER=y' "$f"
           grep -q '^CONFIG_SPI_MT7621=y' "$f"
           grep -q '^CONFIG_MTD_SPI_NOR=y' "$f"
           grep -q '^CONFIG_MTD_M25P80=y' "$f"
-          echo "SPI NOR 栈已打开"
+          grep -q '^# CONFIG_MTD_NAND is not set' "$f"
+          grep -q '^# CONFIG_MTD_UBI is not set' "$f"
+          grep -q '^CONFIG_RALINK_BUILTIN_DTB_NAME="rt-n56ub1"' "$f"
+          echo "SPI NOR 栈已打开，NAND/UBI 已关，DTB=rt-n56ub1"
 
       - name: Build Firmware
         run: |
@@ -116,13 +116,13 @@ jobs:
 
       - uses: actions/upload-artifact@main
         with:
-          name: ${{ matrix.target }}-${{ matrix.toolchain }}-${{ env.BUILD_DATE }}
+          name: ${{ matrix.target }}-${{ matrix.toolchain }}-${{ env.BUILD_DATE }}-${{ job.status }}
           path: trunk/images/*.trx
 
       - uses: ncipollo/release-action@main
         with:
           commit: ${{ github.sha }}
-          tag: ${{ env.BUILD_DATE }}
+          tag: ${{ env.BUILD_DATE }}-${{ matrix.target }}
           artifacts: trunk/images/*.trx
           allowUpdates: true
           omitBodyDuringUpdate: true
