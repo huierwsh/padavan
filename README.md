@@ -1,9 +1,9 @@
-# Padavan 4.4 for MT7621（K2P 系列 / 小睿 M1）
+# Padavan 4.4 for MT7621（K2P / 小睿 M1）
 
 基于 [TurBoTse/padavan](https://github.com/TurBoTse/padavan) 维护的 Padavan 4.4 内核固件仓库，
-当前维护两个平台：
+当前维护两个机型：
 
-- **PHICOMM K2P 系列**（K2P / K2P-USB / K2P-NANO）：MT7621 + MT7615D，16MB flash，128MB 内存
+- **PHICOMM K2P**：MT7621 + MT7615D，16MB flash，128MB 内存
 - **RT-N56UB1-M1（小睿家庭云 M1）**：MT7621A + MT7603E + MT7612E + ASM1061 SATA，
   32MB SPI NOR（W25Q256），512MB DDR3
 
@@ -13,7 +13,7 @@
 
 ## 两种机型两条线
 
-| | K2P 系列 | RT-N56UB1-M1 |
+| | K2P | RT-N56UB1-M1 |
 | --- | --- | --- |
 | SoC | MT7621 + MT7615D | MT7621A + MT7603E(2.4G) + MT7612E(5G) |
 | Flash | 16MB SPI NOR | 32MB SPI NOR |
@@ -66,7 +66,6 @@ sudo apt install unzip libtool-bin ccache curl cmake gperf gawk flex bison nano 
 
 ```sh
 make K2P              # 产物位于 trunk/images/*.trx
-make K2P-USB
 make RT-N56UB1-M1     # 需要先按上文规则派生 kernel config
 make clean            # 切换机型前清理
 ```
