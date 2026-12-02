@@ -35,14 +35,15 @@
 直接拿来上 M1 会导致内核枚举不到 flash → 没有 `firmware` 分区 → 找不到 rootfs →
 撞上 MT7621 看门狗反复复位（表现就是无限重启）。
 
-M1 的 NOR 分区布局（实测）：
+M1 的 NOR 分区布局（真机实测）：
 
 ```
-Bootloader  0x000000-0x030000
-Config      0x030000-0x040000   # nvram 存这里
-Factory     0x040000-0x050000
-firmware    0x050000-0x1050000  # 16MB
-thesis      Storage  0x1050000-0x2000000
+Bootloader   0x0000000 - 0x0030000
+Config       0x0030000 - 0x0040000    # nvram 存这里
+Factory      0x0040000 - 0x0050000
+firmware     0x0050000 - 0x1050000    # 16MB
+Storage      0x1050000 - 0x2000000
+ALL          0x0000000 - 0x2000000
 ```
 
 `nvram` 写入依赖 `mt_mtd_write_nm_wifi()`。早期实现是 NAND 单块版本（`len > erasesize`
