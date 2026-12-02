@@ -20,6 +20,10 @@
  * 旧实现假设整个分区只有一个擦除块（NAND 单块场景），遇到 64KB 的 Config 分区
  * + 4KB erasesize 的 SPI NOR 时会因为 len > erasesize 直接返回 -E2BIG，
  * 导致 nvram_commit 永远失败。这里改成逐块 read-modify-erase-write。
+ *
+ * 注意：全程只用 32 位算术。32 位 MIPS 上 loff_t 除/乘会生成对 __divdi3 /
+ * __muldi3 的调用，内核树里并没有这些符号，会直接导致 vmlinux 链接失败。
+ * 这里涉及的偏移都在 4GB 以内（路由器 flash 最大 32MB），用 32 位足够。
  */
 int mt_mtd_write_nm_wifi(char *name, loff_t to, size_t len, const u_char *buf)
 {
@@ -28,7 +32,8 @@ int mt_mtd_write_nm_wifi(char *name, loff_t to, size_t len, const u_char *buf)
 	struct mtd_info *mtd;
 	struct erase_info ei;
 	u_char *bak = NULL;
-	loff_t esize, blk_start, blk_end, pos;
+	u32 esize, start, end, pos;
+	u32 off, blen;
 
 	if (name == NULL || buf == NULL || len == 0)
 		return -EINVAL;
@@ -37,14 +42,19 @@ int mt_mtd_write_nm_wifi(char *name, loff_t to, size_t len, const u_char *buf)
 	if (IS_ERR(mtd))
 		return -1;
 
-	esize = (loff_t)mtd->erasesize;
-	if (esize <= 0 || to < 0 || (loff_t)len > mtd->size - to) {
+	esize = mtd->erasesize;
+	off = (u32)to;
+	blen = (u32)len;
+
+	/* 偏移/长度必须留在 32 位范围内，否则本函数不支持 */
+	if (esize == 0 || to < 0 || (u64)to + len > mtd->size ||
+	    (u64)off + (u64)blen > 0xFFFFFFFFull) {
 		put_mtd_device(mtd);
 		return -EINVAL;
 	}
 
-	blk_start = (to / esize) * esize;
-	blk_end = ((to + (loff_t)len + esize - 1) / esize) * esize;
+	start = (off / esize) * esize;
+	end = ((off + blen + esize - 1) / esize) * esize;
 
 	bak = kmalloc(esize, GFP_KERNEL);
 	if (bak == NULL) {
@@ -52,24 +62,23 @@ int mt_mtd_write_nm_wifi(char *name, loff_t to, size_t len, const u_char *buf)
 		return -ENOMEM;
 	}
 
-	for (pos = blk_start; pos < blk_end; pos += esize) {
-		loff_t cstart = (pos > to) ? pos : to;
-		loff_t cend = (pos + esize < to + (loff_t)len) ? (pos + esize) : (to + (loff_t)len);
-		size_t doff = (size_t)(cstart - pos);
-		size_t soff = (size_t)(cstart - to);
-		size_t clen = (size_t)(cend - cstart);
+	for (pos = start; pos < end; pos += esize) {
+		u32 cstart = (pos > off) ? pos : off;
+		u32 cend = (pos + esize < off + blen) ? (pos + esize) : (off + blen);
+		u32 doff = cstart - pos;
+		u32 soff = cstart - off;
+		u32 clen = cend - cstart;
 
 		if (clen == 0)
 			continue;
 
-		ret = mtd_read(mtd, pos, (size_t)esize, &rdlen, bak);
+		ret = mtd_read(mtd, (loff_t)pos, esize, &rdlen, bak);
 		if (ret != 0) {
-			printk("mt_mtd_write_nm_wifi: read 0x%llx failed (%d)\n",
-			       (unsigned long long)pos, ret);
+			printk("mt_mtd_write_nm_wifi: read 0x%x failed (%d)\n", pos, ret);
 			goto out;
 		}
 
-		if (rdlen != (size_t)esize)
+		if (rdlen != esize)
 			printk("warning: ra_mtd_write: rdlen is not equal to erasesize\n");
 
 		memcpy(bak + doff, buf + soff, clen);
@@ -84,19 +93,17 @@ int mt_mtd_write_nm_wifi(char *name, loff_t to, size_t len, const u_char *buf)
 
 		ret = mtd_erase(mtd, &ei);
 		if (ret != 0) {
-			printk("mt_mtd_write_nm_wifi: erase 0x%llx failed (%d)\n",
-			       (unsigned long long)pos, ret);
+			printk("mt_mtd_write_nm_wifi: erase 0x%x failed (%d)\n", pos, ret);
 			goto out;
 		}
 
-		ret = mtd_write(mtd, pos, (size_t)esize, &wrlen, bak);
+		ret = mtd_write(mtd, (loff_t)pos, esize, &wrlen, bak);
 		if (ret != 0) {
-			printk("mt_mtd_write_nm_wifi: write 0x%llx failed (%d)\n",
-			       (unsigned long long)pos, ret);
+			printk("mt_mtd_write_nm_wifi: write 0x%x failed (%d)\n", pos, ret);
 			goto out;
 		}
 
-		if (wrlen != (size_t)esize)
+		if (wrlen != esize)
 			printk("warning: ra_mtd_write: wrlen is not equal to erasesize\n");
 	}
 
