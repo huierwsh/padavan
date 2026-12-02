@@ -1,81 +1,54 @@
-# Padavan for PHICOMM K2P
+# Padavan 4.4 for MT7621（K2P 系列 / 小睿 M1）
 
 基于 [TurBoTse/padavan](https://github.com/TurBoTse/padavan) 维护的 Padavan 4.4 内核固件仓库，
-面向 MT7621 平台的 PHICOMM K2P 系列路由器（K2P / K2P-USB / K2P-NANO），
-在保留上游构建体系与板级适配的前提下，提供更精简的功能集与更完整的运行时可扩展能力。
+当前维护两个平台：
+
+- **PHICOMM K2P 系列**（K2P / K2P-USB / K2P-NANO）：MT7621 + MT7615D，16MB flash，128MB 内存
+- **RT-N56UB1-M1（小睿家庭云 M1）**：MT7621A + MT7603E + MT7612E + ASM1061 SATA，
+  32MB SPI NOR（W25Q256），512MB DDR3
 
 - 上游项目：**TurBoTse** — <https://github.com/TurBoTse/padavan>
 - 更上游：hanwckf/rt-n56u、原始 Padavan（rt-n56u）项目
 - 许可证：**GNU GPL v2**（见 [LICENSE](LICENSE)）
-- 目标平台：MT7621 + MT7615D / MT7915D，16MB flash，128MB 内存
 
-## 功能概览
+## 两种机型两条线
 
-### 系统与网络
+| | K2P 系列 | RT-N56UB1-M1 |
+| --- | --- | --- |
+| SoC | MT7621 + MT7615D | MT7621A + MT7603E(2.4G) + MT7612E(5G) |
+| Flash | 16MB SPI NOR | 32MB SPI NOR |
+| 内存 | 128MB | 512MB |
+| 内核配置 | 板级自带 `kernel-4.4.x.config` | **构建时从 MI-R3G 派生**（见下文） |
+| 存储 | - | 板载 ASM1061 SATA（AHCI） |
 
-- Linux 4.4 内核，MT7621 硬件 NAT（`CONFIG_RA_NAT_HW`）与 SFE 快转
-- 网关 / 纯路由 / AP 三种工作模式，IPv6、WireGuard、fullcone NAT 沿用上游能力
-- DNS 由 dnsmasq 提供，上游 DNS / 本地域名 / DHCP 选项均在 WebUI 中直接配置，
-  不包含 SmartDNS、AdGuardHome 等附加组件
-- 重启前自动落盘 nvram，避免配置丢失
-- DHCP 地址池异常时自动按 LAN 网段修复，并在启动阶段自愈重试
+### RT-N56UB1-M1 的板级要点
 
-### 无线
+这块板没有独立的 kernel config 文件，CI 每次构建都从 `configs/boards/MI-R3G/kernel-4.4.x.config` 派生，
+只改差异项，然后断言关键符号：
 
-- 2.4G / 5G 双频，MT7615 DBDC，支持 2x2 MIMO、802.11ac
-- 无线参数完全沿用上游实现，未做额外改写
-- WebUI 提供信道、带宽、发射功率、访客网络、WDS、MAC 过滤等常用配置
+- `CONFIG_RALINK_BUILTIN_DTB_NAME="rt-n56ub1"`
+- 交换机端口 `WAN=4`、`LAN1..4=3/2/1/0`
+- **开** `SPI` / `SPI_MASTER` / `SPI_MT7621` / `MTD_SPI_NOR` / `MTD_M25P80`
+- **关** `MTD_NAND` / `MTD_NAND_MTK` / `MTD_UBI`
 
-### MAC 地址管理
+这几项是硬约束：MI-R3G 是 128MB NAND 机型，基座配置把 SPI 子系统整个关掉了；
+直接拿来上 M1 会导致内核枚举不到 flash → 没有 `firmware` 分区 → 找不到 rootfs →
+撞上 MT7621 看门狗反复复位（表现就是无限重启）。
 
-- **外网 MAC**：`高级设置 → 外部网络` 中修改，支持从客户端列表选择
-- **内网 MAC**：`高级设置 → 内部网络` 中修改，留空则使用出厂 MAC
-- 两处均提供**随机生成**按钮，生成符合规范的地址（单播、本地管理位、12 位十六进制），
-  保存后立即生效
-
-### WebUI
-
-- 顶栏展示负载、内存、运行时间、无线状态与固件版本
-- 功能开关使用经典「是 / 否」单选按钮，风格与原版 Padavan 一致
-- 页脚保留项目致谢与固件来源
-
-### 运行时插件系统
-
-固件内的功能通过编译期开关裁剪，插件则在设备运行期间安装，无需重新编译固件：
-
-- 管理器：`/sbin/plugin-mgr`
-- 存储位置：`/etc/storage/plugins/<name>/`（持久分区，重启保留）
-- 入口脚本：`main.sh`，支持 `start` / `stop` 参数
-- WebUI：`高级设置 → 系统管理 → 插件管理`，支持在线添加、启动、停止、删除、开机自启
-- 开机时由 `rc` 调用 `plugin-mgr autostart` 拉起已启用的插件
-
-目录结构：
+M1 的 NOR 分区布局（实测）：
 
 ```
-/etc/storage/plugins/<name>/
-├── main.sh        # 入口脚本（start / stop）
-└── plugin.conf    # NAME / VERSION / AUTOSTART / INSTALLED
+Bootloader  0x000000-0x030000
+Config      0x030000-0x040000   # nvram 存这里
+Factory     0x040000-0x050000
+firmware    0x050000-0x1050000  # 16MB
+thesis      Storage  0x1050000-0x2000000
 ```
 
-命令行同样可用：
-
-```sh
-plugin-mgr list
-plugin-mgr add demo 1 /tmp/demo.sh     # 名称 / 是否开机自启 / 脚本路径
-plugin-mgr start demo
-plugin-mgr stop demo
-plugin-mgr enable demo
-plugin-mgr rm demo
-```
-
-### 关于代理功能
-
-本仓库发布的是**不含任何代理内核**的基线固件：shadowsocks、Xray、Trojan、sing-box、
-naiveproxy 及相关 DNS 组件均不编入，WebUI 也不提供对应入口。如此可让固件保持在
-16MB flash 的可用范围内，并把运行内存留给路由与插件。
-
-内核侧仍保留 `IP_SET`、`NETFILTER_XT_SET`、`XT_TPROXY`、`XT_REDIRECT` 等能力，
-需要时可以通过插件形式在 `/etc/storage` 或外置存储上部署独立的代理组件。
+`nvram` 写入依赖 `mt_mtd_write_nm_wifi()`。早期实现是 NAND 单块版本（`len > erasesize`
+直接返回 `-E2BIG`），在 4KB 擦除粒度的 NOR 上会让 `nvram commit` 永远失败、配置重启全丢；
+已在 `6267987` 里改成按擦除块 read-modify-erase-write，全程 32 位算术（避免 32 位 MIPS 上
+生成 `__divdi3` 导致 vmlinux 链接失败）。
 
 ## 编译
 
@@ -91,20 +64,24 @@ sudo apt install unzip libtool-bin ccache curl cmake gperf gawk flex bison nano 
 编译指定机型：
 
 ```sh
-make K2P          # 产物位于 trunk/images/*.trx
+make K2P              # 产物位于 trunk/images/*.trx
 make K2P-USB
-make clean        # 切换机型前清理
+make RT-N56UB1-M1     # 需要先按上文规则派生 kernel config
+make clean            # 切换机型前清理
 ```
 
 顶层 `Makefile` 会自动下载预编译工具链
 （`releases/download/toolchain/mipsel-linux-musl.tar.xz`），下载失败时回退到
 `toolchain/` 内的 crosstool-NG 源码构建。
 
-持续集成：
+## 持续集成
 
-- `.github/workflows/build.yml`：推送到任意分支后自动编译 `K2P`、`K2P-USB` 并发布 trx
-- `.github/workflows/custom.yml`：手动选择机型、超频档位与插件开关
-- `.github/workflows/toolchain.yml`：工具链单独构建与发布
+只有一个工作流 `.github/workflows/build.yml`，**手动触发**（`workflow_dispatch`，不带 push 触发）：
+
+- 入参 `target`：`all` / `K2P` / `RT-N56UB1-M1`
+- 动态矩阵：选 `all` 时两个机型并行，各建一个 job
+- 小睿 M1 的 job 在编译前插入 `Kernel config for RT-N56UB1-M1` 步骤，完成上面说的配置派生与断言
+- 产物：Actions Artifact（`trunk/images/*.trx`）+ Release，tag 为 `<日期>-<机型>`
 
 ## 目录结构
 
@@ -126,18 +103,18 @@ trunk/
 
 ## 刷机
 
-1. 已运行 Padavan 的设备：`高级设置 → 系统管理 → 固件升级`，选择对应机型的 `.trx` 上传即可，
-   配置默认保留
+1. 已运行 Padavan 的设备：`高级设置 → 系统管理 → 固件升级`，选对应机型的 `.trx` 上传即可，配置默认保留
 2. 原厂固件首次刷入：需要先通过 Breed 或其他方式写入引导
-3. 固件分区容量为 15.19MiB（`0x50000` 起 `0xF30000`），上传文件超过该容量会被拒绝
+3. 分区容量：K2P 为 15.19MiB（`0x50000` 起 `0xF30000`）；RT-N56UB1-M1 为 16MiB（`0x50000` 起 `0x1000000`）
 
-刷机存在风险，请提前备份原厂固件与 Breed。
+刷机有风险。小睿 M1 自带 U-Boot Recovery（PC 静态 `192.168.1.100/24`，按住 Reset 上电进恢复模式），
+刷前建议先把 U-Boot 与 Factory 分区备份一份。
 
-## 支持机型
+## 已知遗留
 
-沿用上游 55 个板级配置，包括：K2P、K2P-USB、K2P-NANO、MI-R3G / R3P / 4 / 4A、NEWIFI3、
-RM2100、CR660x、DIR-878 / 882、JCG 系列、MSG1500、ZTE-E8820S / V2、ZTT-RX6000、
-NETGEAR R6800 / R7450 / BZV 等。各机型的适配来源见 `trunk/configs/boards/` 与上游提交记录。
+- 小睿 M1 的 WAN/LAN 物理口顺序还没逐一标定，内核侧映射照 K2P 推的（`WAN=P4`）
+- 启动日志有 `mt7621-pci: Failed to get gpio for PCIe1/PCIe2`，只影响 reset-gpio，三路 PCIe 枚举正常
+- 若设备 `/etc/storage` 里残留 3.4（hiboy 版）的自定义脚本，开机会反复拉已失效的扩展页面（404）；4.4 不引用这些脚本，清空自定义启动脚本即可
 
 ## 致谢
 
